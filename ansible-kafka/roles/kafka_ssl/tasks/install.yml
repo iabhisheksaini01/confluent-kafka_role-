@@ -1,0 +1,37 @@
+- name: Download Confluent
+  ansible.builtin.get_url:
+    url: "{{ confluent_download_url }}"
+    dest: "{{ confluent_archive_path }}"
+    mode: '0644'
+
+- name: Extract Confluent
+  ansible.builtin.unarchive:
+    src: "{{ confluent_archive_path }}"
+    dest: "{{ confluent_base_dir }}/"
+    remote_src: yes
+    creates: "{{ confluent_base_dir }}/confluent-{{ confluent_version }}"
+
+# BUG 6 FIX: force: true makes symlink idempotent on re-runs
+- name: Create symlink for Confluent install dir
+  ansible.builtin.file:
+    src: "{{ confluent_base_dir }}/confluent-{{ confluent_version }}"
+    dest: "{{ confluent_install_dir }}"
+    state: link
+    force: true
+
+# BUG 7 FIX: Added mode: 0750 to data directory
+- name: Create Kafka data directory
+  ansible.builtin.file:
+    path: "{{ kafka_data_dir }}"
+    state: directory
+    owner: "{{ kafka_user }}"
+    group: "{{ kafka_group }}"
+    mode: "0750"
+
+- name: Ensure Kafka user owns Confluent installation directory
+  ansible.builtin.file:
+    path: "{{ confluent_base_dir }}/confluent-{{ confluent_version }}"
+    state: directory
+    owner: "{{ kafka_user }}"
+    group: "{{ kafka_group }}"
+    recurse: yes

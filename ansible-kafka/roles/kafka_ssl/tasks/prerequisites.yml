@@ -1,0 +1,14 @@
+- name: Include OS-specific prerequisites
+  ansible.builtin.include_tasks: "prerequisites_{{ ansible_os_family }}.yml"
+- name: Create kafka group
+  ansible.builtin.group:
+    name: "{{ kafka_group }}"
+    state: present
+
+- name: Create kafka user
+  ansible.builtin.user:
+    name: "{{ kafka_user }}"
+    group: "{{ kafka_group }}"
+    shell: "{{ kafka_user_shell }}"
+    create_home: false
+    system: true

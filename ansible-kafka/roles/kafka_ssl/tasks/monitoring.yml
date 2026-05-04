@@ -1,0 +1,25 @@
+---
+- name: Ensure libs directory exists
+  ansible.builtin.file:
+    path: "{{ confluent_install_dir }}/libs"
+    state: directory
+    owner: "{{ kafka_user }}"
+    group: "{{ kafka_group }}"
+    mode: "0755"
+
+- name: Download JMX Exporter agent
+  ansible.builtin.get_url:
+    url: "{{ kafka_jmx_exporter_url }}"
+    dest: "{{ confluent_install_dir }}/libs/jmx_prometheus_javaagent.jar"
+    mode: "0644"
+    owner: "{{ kafka_user }}"
+    group: "{{ kafka_group }}"
+
+- name: Create JMX Exporter configuration
+  ansible.builtin.template:
+    src: kafka_monitoring.yml.j2
+    dest: "{{ confluent_install_dir }}/etc/kafka/kafka_monitoring.yml"
+    owner: "{{ kafka_user }}"
+    group: "{{ kafka_group }}"
+    mode: "0644"
+  notify: Restart Kafka

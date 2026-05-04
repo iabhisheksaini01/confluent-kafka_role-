@@ -1,0 +1,68 @@
+# ─── Inventory Group Names ───────────────────────────────────────────────────
+kafka_group_name: "kafka"
+kafka_controllers_group_name: "controllers"
+kafka_brokers_group_name: "brokers"
+
+# ─── System & User Configuration ──────────────────────────────────────────────
+kafka_user: kafka
+kafka_group: kafka
+kafka_user_shell: /sbin/nologin
+kafka_data_dir: "/var/lib/kafka"
+kafka_service_name: "kafka"
+
+# ─── Confluent Installation ──────────────────────────────────────────────────
+confluent_version: "8.2.0"
+confluent_major_minor_version: "{{ confluent_version.split('.')[0] }}.{{ confluent_version.split('.')[1] }}"
+confluent_download_url: "https://packages.confluent.io/archive/{{ confluent_major_minor_version }}/confluent-{{ confluent_version }}.tar.gz"
+confluent_base_dir: "/opt"
+confluent_install_dir: "{{ confluent_base_dir }}/confluent"
+confluent_archive_path: "{{ confluent_base_dir }}/confluent-{{ confluent_version }}.tar.gz"
+
+# ─── SSL Configuration ─────────────────────────────────────────────────────────
+kafka_ssl_dir: "{{ confluent_install_dir }}/ssl"
+kafka_ssl_ca_mode: "provided_ca"
+kafka_ssl_provided_ca_cert: "{{ role_path }}/certificates/ca.crt"
+kafka_ssl_provided_ca_key: "{{ role_path }}/certificates/ca.key"
+
+kafka_ssl_broker_key_size: 2048
+kafka_ssl_broker_validity_days: 825
+
+kafka_ssl_keystore_password: "changeit"
+kafka_ssl_truststore_password: "changeit"
+kafka_ssl_key_password: "changeit"
+
+# ─── Java Configuration ───────────────────────────────────────────────────────
+kafka_java_package: >-
+  {{
+    'openjdk-17-jdk' if ansible_os_family == 'Debian'
+    else 'java-17-amazon-corretto-devel' if 'Amazon' in ansible_distribution
+    else 'java-21-openjdk-devel' if ansible_distribution_major_version == '10'
+    else 'java-17-openjdk-devel'
+  }}
+
+# ─── Systemd & Performance ────────────────────────────────────────────────────
+kafka_heap_opts: "-Xmx256M -Xms256M"
+kafka_limit_nofile: 100000
+kafka_restart_sec: 10
+
+# ─── Monitoring Configuration ─────────────────────────────────────────────────
+kafka_monitoring_enabled: true
+kafka_monitoring_port: 7071
+kafka_jmx_exporter_version: "1.0.1"
+kafka_jmx_exporter_url: "https://repo1.maven.org/maven2/io/prometheus/jmx/jmx_prometheus_javaagent/{{ kafka_jmx_exporter_version }}/jmx_prometheus_javaagent-{{ kafka_jmx_exporter_version }}.jar"
+
+# ─── Kafka Cluster Logic ──────────────────────────────────────────────────────
+
+kafka_ssl_port: 9094
+kafka_controller_port: 9093
+kafka_default_replication_factor: 3
+
+kafka_node_id: "{{ (groups[kafka_group_name] | list).index(inventory_hostname) + 1 }}"
+kafka_process_roles: >-
+  {%- if inventory_hostname in (groups[kafka_controllers_group_name] | default([])) and inventory_hostname in (groups[kafka_brokers_group_name] | default([])) -%}
+  broker,controller
+  {%- elif inventory_hostname in (groups[kafka_controllers_group_name] | default([])) -%}
+  controller
+  {%- else -%}
+  broker
+  {%- endif -%}

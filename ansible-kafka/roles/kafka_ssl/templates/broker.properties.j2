@@ -1,0 +1,45 @@
+process.roles={{ kafka_process_roles }}
+node.id={{ kafka_node_id }}
+
+controller.quorum.voters={% for host in groups[kafka_controllers_group_name] | default(groups[kafka_group_name]) %}{{ hostvars[host]['kafka_node_id'] }}@{{ hostvars[host]['ansible_default_ipv4']['address'] | default(hostvars[host]['ansible_host'] | default(host)) }}:{{ kafka_controller_port }}{% if not loop.last %},{% endif %}{% endfor %}
+
+{% set is_controller = 'controller' in kafka_process_roles %}
+{% set is_broker = 'broker' in kafka_process_roles %}
+
+{% if is_broker and is_controller %}
+listeners=SSL://:{{ kafka_ssl_port }},CONTROLLER://:{{ kafka_controller_port }}
+advertised.listeners=SSL://{{ ansible_default_ipv4.address | default(ansible_host | default(inventory_hostname)) }}:{{ kafka_ssl_port }}
+{% elif is_controller %}
+listeners=CONTROLLER://:{{ kafka_controller_port }}
+{% else %}
+listeners=SSL://:{{ kafka_ssl_port }}
+advertised.listeners=SSL://{{ ansible_default_ipv4.address | default(ansible_host | default(inventory_hostname)) }}:{{ kafka_ssl_port }}
+{% endif %}
+
+listener.security.protocol.map=SSL:SSL,CONTROLLER:SSL
+controller.listener.names=CONTROLLER
+inter.broker.listener.name=SSL
+
+log.dirs={{ kafka_data_dir }}
+
+
+ssl.keystore.location={{ kafka_ssl_dir }}/brokers/{{ inventory_hostname }}.jks
+ssl.keystore.password={{ kafka_ssl_keystore_password }}
+ssl.key.password={{ kafka_ssl_key_password }}
+ssl.keystore.type=JKS
+
+
+ssl.truststore.location={{ kafka_ssl_dir }}/truststore.jks
+ssl.truststore.password={{ kafka_ssl_truststore_password }}
+ssl.truststore.type=JKS
+
+
+ssl.endpoint.identification.algorithm=
+
+
+ssl.client.auth=none
+
+{% set rf = [groups[kafka_group_name] | length, kafka_default_replication_factor] | min %}
+offsets.topic.replication.factor={{ rf }}
+transaction.state.log.replication.factor={{ rf }}
+transaction.state.log.min.isr={{ [rf - 1, 1] | max }}

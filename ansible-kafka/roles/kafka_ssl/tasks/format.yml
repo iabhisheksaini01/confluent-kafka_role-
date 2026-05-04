@@ -1,0 +1,36 @@
+# ─────────────────────────────────────────────────────────────
+# BUG 2 FIX: Assert cluster ID is set and non-empty BEFORE
+# attempting to format — prevents silent "kafka-storage format -t  "
+# which would silently fail or corrupt the storage layer.
+# ─────────────────────────────────────────────────────────────
+
+- name: Assert kafka_cluster_id is defined and non-empty before formatting
+  ansible.builtin.assert:
+    that:
+      - kafka_cluster_id is defined
+      - kafka_cluster_id | length > 0
+    fail_msg: >
+      kafka_cluster_id is empty or undefined!
+      Cannot format KRaft storage without a valid cluster UUID.
+      Check kraft.yml — either UUID generation failed or hostvars propagation broke.
+    success_msg: "kafka_cluster_id={{ kafka_cluster_id }} — proceeding with format."
+
+- name: Format KRaft storage with cluster ID
+  ansible.builtin.command: >
+    {{ confluent_install_dir }}/bin/kafka-storage format
+    -t {{ kafka_cluster_id }}
+    -c {{ confluent_install_dir }}/etc/kafka/server.properties
+  args:
+    creates: "{{ kafka_data_dir }}/meta.properties"
+  become: true
+  register: format_output
+
+- name: Fix Kafka data directory ownership after format
+  ansible.builtin.file:
+    path: "{{ kafka_data_dir }}"
+    state: directory
+    owner: "{{ kafka_user }}"
+    group: "{{ kafka_group }}"
+    recurse: yes
+  become: true
+  when: format_output.changed

@@ -1,0 +1,31 @@
+- name: Check if cluster is already formatted on current node
+  ansible.builtin.stat:
+    path: "{{ kafka_data_dir }}/meta.properties"
+  register: meta_stat
+
+- name: Read existing cluster ID from meta.properties
+  ansible.builtin.slurp:
+    src: "{{ kafka_data_dir }}/meta.properties"
+  register: existing_meta_properties
+  when: meta_stat.stat.exists
+
+- name: Extract cluster id if formatted
+  ansible.builtin.set_fact:
+    local_cluster_id: "{{ (existing_meta_properties['content'] | b64decode | regex_search('cluster\\.id=([a-zA-Z0-9_-]+)', '\\1'))[0] }}"
+  when: meta_stat.stat.exists
+
+- name: Find first existing cluster ID in cluster
+  ansible.builtin.set_fact:
+    kafka_cluster_id: "{{ (groups[kafka_group_name] | map('extract', hostvars, 'local_cluster_id') | select('defined') | list + ['']) | first }}"
+
+- name: Generate NEW Cluster ID if no node is formatted
+  ansible.builtin.command: "{{ confluent_install_dir }}/bin/kafka-storage random-uuid"
+  register: cluster_id_cmd
+  run_once: true
+  delegate_to: "{{ groups[kafka_group_name][0] }}"
+  when: kafka_cluster_id == ''
+
+- name: Set cluster id fact from new generation
+  ansible.builtin.set_fact:
+    kafka_cluster_id: "{{ hostvars[groups[kafka_group_name][0]]['cluster_id_cmd']['stdout'] | trim }}"
+  when: kafka_cluster_id == ''

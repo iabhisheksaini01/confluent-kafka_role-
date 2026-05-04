@@ -1,0 +1,17 @@
+---
+- name: Update package cache (APT)
+  ansible.builtin.apt:
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Install Java (Debian/Ubuntu)
+  ansible.builtin.apt:
+    name: "{{ kafka_java_package }}"
+    state: present
+
+- name: Install SSL and Python prerequisites (Debian/Ubuntu)
+  ansible.builtin.apt:
+    name:
+      - openssl
+      - python3-cryptography
+    state: present

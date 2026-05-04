@@ -1,0 +1,28 @@
+[Unit]
+Description=Confluent Kafka (KRaft)
+After=network.target
+# Ensures network is fully up before Kafka tries to bind listeners
+
+[Service]
+User={{ kafka_user }}
+Group={{ kafka_group }}
+
+# File descriptor limit — Kafka opens many files per topic-partition
+LimitNOFILE={{ kafka_limit_nofile }}
+
+# Reduce heap size for small nodes (previous 1GB/512MB failed)
+Environment="KAFKA_HEAP_OPTS={{ kafka_heap_opts }}"
+{% if kafka_monitoring_enabled | bool %}
+Environment="KAFKA_OPTS=-javaagent:{{ confluent_install_dir }}/libs/jmx_prometheus_javaagent.jar={{ kafka_monitoring_port }}:{{ confluent_install_dir }}/etc/kafka/kafka_monitoring.yml"
+{% endif %}
+
+ExecStart={{ confluent_install_dir }}/bin/kafka-server-start {{ confluent_install_dir }}/etc/kafka/server.properties
+ExecStop={{ confluent_install_dir }}/bin/kafka-server-stop
+
+# prevents rapid crash-restart loop
+# that would spin the CPU and mask the real error in logs.
+Restart=on-failure
+RestartSec={{ kafka_restart_sec }}
+
+[Install]
+WantedBy=multi-user.target

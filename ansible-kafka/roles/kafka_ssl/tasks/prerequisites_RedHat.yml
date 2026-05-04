@@ -1,0 +1,17 @@
+---
+- name: Update package cache (DNF)
+  ansible.builtin.dnf:
+    update_cache: true
+  ignore_errors: true
+
+- name: Install Java (RHEL/CentOS/Rocky/Amazon Linux)
+  ansible.builtin.dnf:
+    name: "{{ kafka_java_package }}"
+    state: present
+
+- name: Install SSL and Python prerequisites (RedHat/Amazon)
+  ansible.builtin.dnf:
+    name:
+      - openssl
+      - python3-cryptography
+    state: present

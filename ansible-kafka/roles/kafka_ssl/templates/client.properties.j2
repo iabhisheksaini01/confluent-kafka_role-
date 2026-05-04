@@ -1,0 +1,15 @@
+security.protocol=SSL
+
+# Truststore — used to verify the broker's certificate (CA cert inside)
+ssl.truststore.location={{ kafka_ssl_dir }}/truststore.jks
+ssl.truststore.password={{ kafka_ssl_truststore_password }}
+ssl.truststore.type=JKS
+
+# Keystore — admin CLI presents broker cert to authenticate with the cluster
+ssl.keystore.location={{ kafka_ssl_dir }}/brokers/{{ inventory_hostname }}.jks
+ssl.keystore.password={{ kafka_ssl_keystore_password }}
+ssl.key.password={{ kafka_ssl_key_password }}
+ssl.keystore.type=JKS
+
+# Disable strict hostname verification for CLI tools connecting via IP
+ssl.endpoint.identification.algorithm=

@@ -1,0 +1,21 @@
+- name: Initialize Kafka facts
+  ansible.builtin.set_fact:
+    kafka_node_id: "{{ (groups[kafka_group_name] | list).index(inventory_hostname) + 1 }}"
+    kafka_process_roles: >-
+      {%- if inventory_hostname in (groups[kafka_controllers_group_name] | default([])) and inventory_hostname in (groups[kafka_brokers_group_name] | default([])) -%}
+      broker,controller
+      {%- elif inventory_hostname in (groups[kafka_controllers_group_name] | default([])) -%}
+      controller
+      {%- else -%}
+      broker
+      {%- endif -%}
+
+- ansible.builtin.import_tasks: prerequisites.yml
+- ansible.builtin.import_tasks: install.yml
+- ansible.builtin.import_tasks: kraft.yml
+- ansible.builtin.import_tasks: ssl.yml
+- ansible.builtin.include_tasks: monitoring.yml
+  when: kafka_monitoring_enabled | bool
+- ansible.builtin.import_tasks: config.yml
+- ansible.builtin.import_tasks: format.yml
+- ansible.builtin.import_tasks: service.yml

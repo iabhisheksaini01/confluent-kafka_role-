@@ -1,0 +1,18 @@
+- name: Create systemd service file
+  ansible.builtin.template:
+    src: kafka.service.j2
+    dest: /etc/systemd/system/kafka.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart Kafka
+
+- name: Reload systemd daemon
+  ansible.builtin.systemd:
+    daemon_reload: true
+
+- name: Enable and start Kafka service
+  ansible.builtin.systemd:
+    name: kafka
+    enabled: true
+    state: started

@@ -1,0 +1,12 @@
+- name: Deploy Confluent Kafka Cluster
+  hosts: kafka
+  become: true
+  # gather_facts MUST be true — server.properties.j2 uses ansible_host,
+  # ansible_default_ipv4, and ansible_os_family (for Java install).
+  gather_facts: true
+  # Skip unreachable hosts (e.g. stopped EC2 instances) and continue
+  # deploying to all other reachable nodes in the cluster.
+  ignore_unreachable: true
+
+  roles:
+    - kafka_ssl

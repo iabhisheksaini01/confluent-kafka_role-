@@ -1,0 +1,23 @@
+---
+lowercaseOutputName: true
+lowercaseOutputLabelNames: true
+rules:
+  # Special Case for Kafka Metrics
+  - pattern: kafka.server<type=(.+), name=(.+)><>(Count|Value)
+    name: kafka_server_$1_$2
+  - pattern: kafka.controller<type=(.+), name=(.+)><>(Count|Value)
+    name: kafka_controller_$1_$2
+  - pattern: kafka.network<type=(.+), name=(.+)><>(Count|Value)
+    name: kafka_network_$1_$2
+  - pattern: kafka.log<type=(.+), name=(.+)><>(Count|Value)
+    name: kafka_log_$1_$2
+  - pattern: 'kafka.server<type=ReplicaManager, name=(.+)><>(Value|OneMinuteRate)'
+    name: kafka_server_replicamanager_$1
+  - pattern: 'kafka.server<type=BrokerTopicMetrics, name=(.+)><>(Count|OneMinuteRate)'
+    name: kafka_server_brokertopicmetrics_$1
+  - pattern: 'kafka.server<type=KafkaRequestHandlerPool, name=RequestHandlerAvgIdlePercent><>(OneMinuteRate)'
+    name: kafka_server_kafkarequesthandlerpool_requesthandleravgidlepercent
+  - pattern: 'kafka.server<type=SocketServer, name=NetworkProcessorAvgIdlePercent><>(Value)'
+    name: kafka_server_socketserver_networkprocessoravgidlepercent
+  - pattern: 'kafka.server<type=SessionExpireListener, name=(.+)><>(Count)'
+    name: kafka_server_sessionexpirelistener_$1

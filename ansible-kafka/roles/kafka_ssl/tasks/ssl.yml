@@ -1,0 +1,311 @@
+- name: Create SSL root dir
+  ansible.builtin.file:
+    path: "{{ kafka_ssl_dir }}"
+    state: directory
+    owner: "{{ kafka_user }}"
+    group: "{{ kafka_group }}"
+    mode: "0750"
+
+- name: Create SSL subdirs
+  ansible.builtin.file:
+    path: "{{ kafka_ssl_dir }}/{{ item }}"
+    state: directory
+    owner: "{{ kafka_user }}"
+    group: "{{ kafka_group }}"
+    mode: "0750"
+  loop:
+    - ca
+    - brokers
+
+# ─────────────────────────────────────────────────────────────
+# CA Setup — TWO MODES
+#   self_signed : Role generates CA key + self-signed CA cert on node 1
+#   provided_ca : User supplies their own CA cert + key (copied to node 1)
+# ─────────────────────────────────────────────────────────────
+
+- name: Auto-detect CA mode (provided_ca has priority if paths are set)
+  ansible.builtin.set_fact:
+    _kafka_ssl_effective_ca_mode: >-
+      {{ 'provided_ca'
+         if (kafka_ssl_provided_ca_cert | default('') | length > 0 and
+             kafka_ssl_provided_ca_key  | default('') | length > 0)
+         else kafka_ssl_ca_mode }}
+  run_once: true
+
+- name: Show effective CA mode being used
+  ansible.builtin.debug:
+    msg: "CA Mode: {{ _kafka_ssl_effective_ca_mode }} (kafka_ssl_ca_mode={{ kafka_ssl_ca_mode }})"
+  run_once: true
+
+# ---- MODE: self_signed -------------------------------------------------------
+
+- name: Generate CA private key (node 1 only) [self_signed mode]
+  community.crypto.openssl_privatekey:
+    path: "{{ kafka_ssl_dir }}/ca/ca.key"
+    size: "{{ kafka_ssl_ca_key_size }}"
+    owner: "{{ kafka_user }}"
+    group: "{{ kafka_group }}"
+    mode: "0600"
+  run_once: true
+  delegate_to: "{{ groups[kafka_group_name][0] }}"
+  when: _kafka_ssl_effective_ca_mode == 'self_signed'
+
+- name: Generate CA CSR (node 1 only) [self_signed mode]
+  community.crypto.openssl_csr:
+    path: "{{ kafka_ssl_dir }}/ca/ca.csr"
+    privatekey_path: "{{ kafka_ssl_dir }}/ca/ca.key"
+    common_name: "{{ kafka_ssl_ca_common_name }}"
+    basic_constraints:
+      - "CA:TRUE"
+    basic_constraints_critical: true
+    key_usage:
+      - keyCertSign
+      - cRLSign
+    key_usage_critical: true
+  run_once: true
+  delegate_to: "{{ groups[kafka_group_name][0] }}"
+  when: _kafka_ssl_effective_ca_mode == 'self_signed'
+
+- name: Generate CA certificate — self-signed (node 1 only) [self_signed mode]
+  community.crypto.x509_certificate:
+    path: "{{ kafka_ssl_dir }}/ca/ca.crt"
+    csr_path: "{{ kafka_ssl_dir }}/ca/ca.csr"
+    privatekey_path: "{{ kafka_ssl_dir }}/ca/ca.key"
+    provider: selfsigned
+    selfsigned_not_after: "+{{ kafka_ssl_ca_validity_days }}d"
+    owner: "{{ kafka_user }}"
+    group: "{{ kafka_group }}"
+    mode: "0644"
+  run_once: true
+  delegate_to: "{{ groups[kafka_group_name][0] }}"
+  register: ca_cert_gen
+  when: _kafka_ssl_effective_ca_mode == 'self_signed'
+
+# ---- MODE: provided_ca -------------------------------------------------------
+# User's CA cert + key are read from the ANSIBLE CONTROLLER and pushed
+# securely to node 1 only. The key never travels further than node 1.
+
+- name: Validate provided CA variables are set [provided_ca mode]
+  ansible.builtin.assert:
+    that:
+      - kafka_ssl_provided_ca_cert | length > 0
+      - kafka_ssl_provided_ca_key | length > 0
+    fail_msg: |
+      kafka_ssl_ca_mode is 'provided_ca' but one or both paths are empty.
+      Please set kafka_ssl_provided_ca_cert and kafka_ssl_provided_ca_key.
+  run_once: true
+  when: _kafka_ssl_effective_ca_mode == 'provided_ca'
+
+- name: Copy provided CA certificate to node 1 [provided_ca mode]
+  ansible.builtin.copy:
+    src: "{{ kafka_ssl_provided_ca_cert }}"
+    dest: "{{ kafka_ssl_dir }}/ca/ca.crt"
+    owner: "{{ kafka_user }}"
+    group: "{{ kafka_group }}"
+    mode: "0644"
+  run_once: true
+  delegate_to: "{{ groups[kafka_group_name][0] }}"
+  register: ca_cert_gen
+  when: _kafka_ssl_effective_ca_mode == 'provided_ca'
+
+- name: Copy provided CA private key to node 1 [provided_ca mode]
+  ansible.builtin.copy:
+    src: "{{ kafka_ssl_provided_ca_key }}"
+    dest: "{{ kafka_ssl_dir }}/ca/ca.key"
+    owner: "{{ kafka_user }}"
+    group: "{{ kafka_group }}"
+    mode: "0600"
+  run_once: true
+  delegate_to: "{{ groups[kafka_group_name][0] }}"
+  when: _kafka_ssl_effective_ca_mode == 'provided_ca'
+
+# ─────────────────────────────────────────────────────────────
+# Distribute ONLY the CA cert (public) to all other nodes
+# ca.key is NEVER copied anywhere — stays on node 1 only
+# ─────────────────────────────────────────────────────────────
+
+- name: Fetch CA cert (public) from node 1 into memory
+  ansible.builtin.slurp:
+    src: "{{ kafka_ssl_dir }}/ca/ca.crt"
+  register: ca_cert_slurp
+  delegate_to: "{{ groups[kafka_group_name][0] }}"
+  run_once: true
+
+- name: Write CA cert to all non-first nodes (for truststore)
+  ansible.builtin.copy:
+    content: "{{ hostvars[groups[kafka_group_name][0]]['ca_cert_slurp']['content'] | b64decode }}"
+    dest: "{{ kafka_ssl_dir }}/ca/ca.crt"
+    owner: "{{ kafka_user }}"
+    group: "{{ kafka_group }}"
+    mode: "0644"
+  when: inventory_hostname != groups[kafka_group_name][0]
+  register: ca_cert_copy
+
+# ─────────────────────────────────────────────────────────────
+# Broker private key — generated on each node locally
+# This key also NEVER leaves its own node
+# ─────────────────────────────────────────────────────────────
+
+- name: Generate broker private key (per node, stays local)
+  community.crypto.openssl_privatekey:
+    path: "{{ kafka_ssl_dir }}/brokers/{{ inventory_hostname }}.key"
+    size: "{{ kafka_ssl_broker_key_size }}"
+    owner: "{{ kafka_user }}"
+    group: "{{ kafka_group }}"
+    mode: "0600"
+
+# ─────────────────────────────────────────────────────────────
+# CSR — generated on each broker node
+# ─────────────────────────────────────────────────────────────
+
+- name: Generate broker CSR (per node)
+  community.crypto.openssl_csr:
+    path: "{{ kafka_ssl_dir }}/brokers/{{ inventory_hostname }}.csr"
+    privatekey_path: "{{ kafka_ssl_dir }}/brokers/{{ inventory_hostname }}.key"
+    common_name: "{{ inventory_hostname }}"
+    subject_alt_name:
+      - "DNS:{{ inventory_hostname }}"
+      - "DNS:localhost"
+      - "IP:{{ ansible_host }}"
+      - "IP:127.0.0.1"
+      - "IP:{{ ansible_default_ipv4.address | default(ansible_host) }}"
+    extended_key_usage:
+      - serverAuth
+      - clientAuth
+    owner: "{{ kafka_user }}"
+    group: "{{ kafka_group }}"
+    mode: "0644"
+
+# ─────────────────────────────────────────────────────────────
+# CSR sent to Node 1 → Node 1 signs with ca.key → cert returns
+# ca.key NEVER leaves node 1 at any point
+# ─────────────────────────────────────────────────────────────
+
+- name: Fetch broker CSR from each node into memory
+  ansible.builtin.slurp:
+    src: "{{ kafka_ssl_dir }}/brokers/{{ inventory_hostname }}.csr"
+  register: broker_csr_slurp
+
+- name: Copy broker CSR to node 1 for signing
+  ansible.builtin.copy:
+    content: "{{ broker_csr_slurp['content'] | b64decode }}"
+    dest: "{{ kafka_ssl_dir }}/brokers/{{ inventory_hostname }}.csr"
+    owner: "{{ kafka_user }}"
+    group: "{{ kafka_group }}"
+    mode: "0644"
+  delegate_to: "{{ groups[kafka_group_name][0] }}"
+
+- name: Sign broker CSR with CA key — runs ON node 1 only
+  community.crypto.x509_certificate:
+    path: "{{ kafka_ssl_dir }}/brokers/{{ inventory_hostname }}.crt"
+    csr_path: "{{ kafka_ssl_dir }}/brokers/{{ inventory_hostname }}.csr"
+    provider: ownca
+    ownca_path: "{{ kafka_ssl_dir }}/ca/ca.crt"
+    ownca_privatekey_path: "{{ kafka_ssl_dir }}/ca/ca.key"
+    ownca_not_after: "+{{ kafka_ssl_broker_validity_days }}d"
+    owner: "{{ kafka_user }}"
+    group: "{{ kafka_group }}"
+    mode: "0644"
+  delegate_to: "{{ groups[kafka_group_name][0] }}"
+
+- name: Fetch signed broker certificate from node 1 into memory
+  ansible.builtin.slurp:
+    src: "{{ kafka_ssl_dir }}/brokers/{{ inventory_hostname }}.crt"
+  register: broker_cert_slurp
+  delegate_to: "{{ groups[kafka_group_name][0] }}"
+
+- name: Write signed certificate back to each broker node
+  ansible.builtin.copy:
+    content: "{{ broker_cert_slurp['content'] | b64decode }}"
+    dest: "{{ kafka_ssl_dir }}/brokers/{{ inventory_hostname }}.crt"
+    owner: "{{ kafka_user }}"
+    group: "{{ kafka_group }}"
+    mode: "0644"
+  when: inventory_hostname != groups[kafka_group_name][0]
+
+# ─────────────────────────────────────────────────────────────
+# PKCS12 → JKS keystore (per node — uses local key + signed cert)
+# ─────────────────────────────────────────────────────────────
+
+# BUG 5 FIX: friendly_name set to inventory_hostname so keytool uses a
+# predictable alias (not '1' or random). This prevents ssl.key.password
+# mismatches when Java reads the JKS keystore.
+- name: Create PKCS12 keystore from broker key + signed cert
+  community.crypto.openssl_pkcs12:
+    path: "{{ kafka_ssl_dir }}/brokers/{{ inventory_hostname }}.p12"
+    privatekey_path: "{{ kafka_ssl_dir }}/brokers/{{ inventory_hostname }}.key"
+    certificate_path: "{{ kafka_ssl_dir }}/brokers/{{ inventory_hostname }}.crt"
+    ca_certificates:
+      - "{{ kafka_ssl_dir }}/ca/ca.crt"
+    friendly_name: "{{ inventory_hostname }}"
+    passphrase: "{{ kafka_ssl_keystore_password }}"
+    owner: "{{ kafka_user }}"
+    group: "{{ kafka_group }}"
+    mode: "0640"
+    state: present
+  register: p12_gen
+
+- name: Remove old JKS keystore if PKCS12 changed
+  ansible.builtin.file:
+    path: "{{ kafka_ssl_dir }}/brokers/{{ inventory_hostname }}.jks"
+    state: absent
+  when: p12_gen.changed
+
+- name: Convert PKCS12 to JKS keystore
+  ansible.builtin.command: >
+    keytool -importkeystore
+    -destkeystore {{ kafka_ssl_dir }}/brokers/{{ inventory_hostname }}.jks
+    -deststorepass {{ kafka_ssl_keystore_password }}
+    -srckeystore {{ kafka_ssl_dir }}/brokers/{{ inventory_hostname }}.p12
+    -srcstoretype PKCS12
+    -srcstorepass {{ kafka_ssl_keystore_password }}
+    -noprompt
+  args:
+    creates: "{{ kafka_ssl_dir }}/brokers/{{ inventory_hostname }}.jks"
+  become: true
+  notify: Restart Kafka
+
+- name: Set JKS keystore ownership and permissions
+  ansible.builtin.file:
+    path: "{{ kafka_ssl_dir }}/brokers/{{ inventory_hostname }}.jks"
+    owner: "{{ kafka_user }}"
+    group: "{{ kafka_group }}"
+    mode: "0640"
+
+# ─────────────────────────────────────────────────────────────
+# Truststore — CA cert (public) imported into JKS (per node)
+# ─────────────────────────────────────────────────────────────
+
+# BUG 6 FIX: Replaced >- block scalar + Jinja2 {% if %} (which produces
+# whitespace-padded strings like '  true  ') with a clean inline ternary.
+# Previously `| bool` on '  true  ' worked but was fragile.
+# Also: ca_cert_gen is run_once on node1 — safe to access via hostvars on all nodes.
+- name: Mark truststore for rebuild if CA changed
+  ansible.builtin.set_fact:
+    rebuild_truststore: "{{ (hostvars[groups[kafka_group_name][0]]['ca_cert_gen'] | default({})).changed | default(false) if inventory_hostname == groups[kafka_group_name][0] else (ca_cert_copy | default({})).changed | default(false) }}"
+
+- name: Remove old JKS truststore if CA changed
+  ansible.builtin.file:
+    path: "{{ kafka_ssl_dir }}/truststore.jks"
+    state: absent
+  when: rebuild_truststore | bool
+
+- name: Create JKS truststore with CA certificate
+  ansible.builtin.command: >
+    keytool -import
+    -file {{ kafka_ssl_dir }}/ca/ca.crt
+    -alias CARoot
+    -keystore {{ kafka_ssl_dir }}/truststore.jks
+    -storepass {{ kafka_ssl_truststore_password }}
+    -noprompt
+  args:
+    creates: "{{ kafka_ssl_dir }}/truststore.jks"
+  become: true
+  notify: Restart Kafka
+
+- name: Set truststore ownership and permissions
+  ansible.builtin.file:
+    path: "{{ kafka_ssl_dir }}/truststore.jks"
+    owner: "{{ kafka_user }}"
+    group: "{{ kafka_group }}"
+    mode: "0644"

@@ -1,0 +1,25 @@
+- name: Configure Kafka
+  ansible.builtin.template:
+    src: "{{ kafka_config_template }}"
+    dest: "{{ confluent_install_dir }}/etc/kafka/server.properties"
+    owner: "{{ kafka_user }}"
+    group: "{{ kafka_group }}"
+    mode: "0640"
+  vars:
+    kafka_config_template: >-
+      {%- if 'broker' in kafka_process_roles and 'controller' in kafka_process_roles -%}
+      server.properties.j2
+      {%- elif 'controller' in kafka_process_roles -%}
+      controller.properties.j2
+      {%- else -%}
+      broker.properties.j2
+      {%- endif -%}
+  notify: Restart Kafka
+
+- name: Create client.properties for local CLI access
+  ansible.builtin.template:
+    src: client.properties.j2
+    dest: "{{ confluent_install_dir }}/etc/kafka/client.properties"
+    owner: "{{ kafka_user }}"
+    group: "{{ kafka_group }}"
+    mode: "0640"
